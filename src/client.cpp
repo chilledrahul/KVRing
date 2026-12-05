@@ -1,55 +1,76 @@
 #include "client.h"
+
+#include <algorithm>
+#include <cctype>
+#include <iostream>
+#include <sstream>
+
 #include "platform.h"
 #include "protocol.h"
-#include <iostream>
+
+namespace {
+
+// "SET key some value" -> {"SET", "key", "some value"}; the value keeps its inner spacing.
+std::vector<std::string> tokenize(const std::string& line, size_t max_fields) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i < line.size() && out.size() + 1 < max_fields) {
+        while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i]))) ++i;
+        if (i >= line.size()) break;
+        size_t j = i;
+        while (j < line.size() && !std::isspace(static_cast<unsigned char>(line[j]))) ++j;
+        out.push_back(line.substr(i, j - i));
+        i = j;
+    }
+    while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i]))) ++i;
+    if (i < line.size()) out.push_back(line.substr(i));
+    return out;
+}
+
+}  // namespace
 
 int run_client(const std::string& host, int port) {
-    Socket s = net::connect_to(host, port);
-    if (s == INVALID_SOCKET_VALUE) {
+    net::LineConn conn(net::connect_to(host, port, 2000, 5000));
+    if (!conn.valid()) {
         std::cerr << "Could not connect to " << host << ":" << port << '\n';
         return 1;
     }
 
-    std::cout << "Connected to KVRing. Commands: SET key value, GET key, "
-                 "DELETE key, EXISTS key, QUIT\n";
+    std::cout << "Connected to KVRing. Commands: SET key value, GET key, DELETE key, EXISTS key,\n"
+                 "PING, STATUS, REPAIR, INFO, QUIT\n";
 
     std::string line;
     while (true) {
-        std::cout << "> ";
+        std::cout << "> " << std::flush;
         if (!std::getline(std::cin, line)) break;
-        if (line == "QUIT") break;
-        if (line.empty()) continue;
 
-        auto parts = protocol::split(line, ' ');
-        if (parts.empty()) continue;
+        auto tokens = tokenize(line, 3);
+        if (tokens.empty()) continue;
+        std::string cmd = tokens[0];
+        std::transform(cmd.begin(), cmd.end(), cmd.begin(), [](unsigned char c) { return std::toupper(c); });
+        if (cmd == "QUIT" || cmd == "EXIT") break;
 
-        std::string command;
-        if (parts[0] == "SET" && parts.size() >= 3) {
-            std::string value = parts[2];
-            for (size_t i = 3; i < parts.size(); ++i) value += " " + parts[i];
-            command = protocol::make_set(parts[1], value);
-        } else if (parts[0] == "GET" && parts.size() == 2) {
-            command = protocol::make_get(parts[1]);
-        } else if (parts[0] == "DELETE" && parts.size() == 2) {
-            command = protocol::make_delete(parts[1]);
-        } else if (parts[0] == "EXISTS" && parts.size() == 2) {
-            command = protocol::make_exists(parts[1]);
-        } else {
+        std::string request;
+        if (cmd == "SET" && tokens.size() == 3) request = protocol::join({cmd, tokens[1], tokens[2]});
+        else if ((cmd == "GET" || cmd == "DELETE" || cmd == "EXISTS") && tokens.size() == 2)
+            request = protocol::join({cmd, tokens[1]});
+        else if ((cmd == "PING" || cmd == "STATUS" || cmd == "REPAIR" || cmd == "INFO") && tokens.size() == 1)
+            request = cmd;
+        else {
             std::cout << "Invalid command\n";
             continue;
         }
 
-        if (!net::send_all(s, command + "\n")) break;
-
         std::string response;
-        if (!net::recv_line(s, response)) break;
+        if (!conn.write_all(request + "\n") ||
+            conn.read_line(response, 10000) != net::LineConn::Read::Line) {
+            std::cerr << "Connection lost\n";
+            return 1;
+        }
 
-        if (response.rfind("VALUE|", 0) == 0)
-            std::cout << response.substr(6) << '\n';
-        else
-            std::cout << response << '\n';
+        auto fields = protocol::split(response);
+        if (fields && fields->size() == 2 && (*fields)[0] == "VALUE") std::cout << (*fields)[1] << '\n';
+        else std::cout << response << '\n';
     }
-
-    net::close_socket(s);
     return 0;
 }

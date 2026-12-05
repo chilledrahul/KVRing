@@ -1,37 +1,82 @@
-#include <mutex>
-
 #include "kv_store.h"
 
-bool KVStore::set(const std::string& key, const std::string& value) {
-    if (key.empty()) return false;
-    std::unique_lock lock(mutex_);
-    store_[key] = value;
+#include <mutex>
+
+KVStore::Shard& KVStore::shard_for(const std::string& key) const {
+    return shards_[std::hash<std::string>{}(key) % kShards];
+}
+
+bool KVStore::apply(const std::string& key, Entry e) {
+    Shard& shard = shard_for(key);
+    std::unique_lock<std::shared_mutex> lock(shard.mutex);
+    auto it = shard.map.find(key);
+    if (it == shard.map.end()) {
+        shard.map.emplace(key, std::move(e));
+        return true;
+    }
+    if (!entry_newer(e, it->second)) return false;
+    it->second = std::move(e);
     return true;
 }
 
-std::optional<std::string> KVStore::get(const std::string& key) const {
-    std::shared_lock lock(mutex_);
-    auto it = store_.find(key);
-    if (it == store_.end()) return std::nullopt;
+std::optional<Entry> KVStore::get_entry(const std::string& key) const {
+    const Shard& shard = shard_for(key);
+    std::shared_lock<std::shared_mutex> lock(shard.mutex);
+    auto it = shard.map.find(key);
+    if (it == shard.map.end()) return std::nullopt;
     return it->second;
 }
 
-bool KVStore::remove(const std::string& key) {
-    std::unique_lock lock(mutex_);
-    return store_.erase(key) > 0;
+std::optional<std::string> KVStore::get(const std::string& key) const {
+    const Shard& shard = shard_for(key);
+    std::shared_lock<std::shared_mutex> lock(shard.mutex);
+    auto it = shard.map.find(key);
+    if (it == shard.map.end() || it->second.tombstone) return std::nullopt;
+    return it->second.value;
 }
 
 bool KVStore::exists(const std::string& key) const {
-    std::shared_lock lock(mutex_);
-    return store_.find(key) != store_.end();
+    const Shard& shard = shard_for(key);
+    std::shared_lock<std::shared_mutex> lock(shard.mutex);
+    auto it = shard.map.find(key);
+    return it != shard.map.end() && !it->second.tombstone;
 }
 
-std::vector<std::pair<std::string, std::string>> KVStore::snapshot() const {
-    std::shared_lock lock(mutex_);
-    return {store_.begin(), store_.end()};
+std::vector<std::pair<std::string, Entry>> KVStore::snapshot_shard(size_t shard) const {
+    const Shard& s = shards_[shard % kShards];
+    std::shared_lock<std::shared_mutex> lock(s.mutex);
+    return {s.map.begin(), s.map.end()};
 }
 
-size_t KVStore::size() const {
-    std::shared_lock lock(mutex_);
-    return store_.size();
+void KVStore::for_each(const std::function<void(const std::string&, const Entry&)>& fn) const {
+    for (size_t i = 0; i < kShards; ++i) {
+        for (const auto& [key, entry] : snapshot_shard(i)) fn(key, entry);
+    }
+}
+
+size_t KVStore::purge_tombstones(uint64_t older_than) {
+    size_t removed = 0;
+    for (auto& shard : shards_) {
+        std::unique_lock<std::shared_mutex> lock(shard.mutex);
+        for (auto it = shard.map.begin(); it != shard.map.end();) {
+            if (it->second.tombstone && it->second.version < older_than) {
+                it = shard.map.erase(it);
+                ++removed;
+            } else {
+                ++it;
+            }
+        }
+    }
+    return removed;
+}
+
+KVStore::Counts KVStore::counts() const {
+    Counts c;
+    for (const auto& shard : shards_) {
+        std::shared_lock<std::shared_mutex> lock(shard.mutex);
+        for (const auto& [key, entry] : shard.map) {
+            (entry.tombstone ? c.tombstones : c.live)++;
+        }
+    }
+    return c;
 }

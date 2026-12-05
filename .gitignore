@@ -17,3 +17,5 @@ compile_commands.json
 # Executables
 *.exe
 *.out
+# Build directories
+build*/
