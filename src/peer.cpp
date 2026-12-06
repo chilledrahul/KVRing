@@ -1,3 +1,5 @@
+#include <utility>
+
 #include "peer.h"
 
 void Peer::record_success() {

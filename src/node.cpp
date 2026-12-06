@@ -1,6 +1,7 @@
 #include "node.h"
 
 #include <chrono>
+#include <exception>
 #include <iostream>
 #include <thread>
 

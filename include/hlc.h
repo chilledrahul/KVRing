@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <utility>
 
 // Hybrid logical clock: version = (wall-clock milliseconds << 16) | logical counter.
 //

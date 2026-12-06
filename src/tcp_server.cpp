@@ -1,8 +1,10 @@
 #include "tcp_server.h"
 
 #include <chrono>
+#include <exception>
 #include <iostream>
 #include <system_error>
+#include <utility>
 
 TcpServer::TcpServer(std::string host, int port, Handler handler, Options options)
     : host_(std::move(host)),

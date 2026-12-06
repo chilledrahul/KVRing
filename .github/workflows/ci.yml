@@ -1,15 +1,42 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
+    name: test (${{ matrix.name }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
+      # One failing configuration must not cancel the others: each reports its own result.
+      fail-fast: false
       matrix:
-        sanitize: ["", "address,undefined", "thread"]
+        include:
+          - name: release
+            build_type: Release
+            sanitize: ""
+          - name: asan-ubsan
+            build_type: Debug
+            sanitize: "address,undefined"
+          - name: tsan
+            build_type: Debug
+            sanitize: "thread"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Configure
-        run: cmake -S . -B build -DKVRING_BUILD_TESTS=ON -DKVRING_WERROR=ON -DKVRING_SANITIZE="${{ matrix.sanitize }}"
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DKVRING_BUILD_TESTS=ON -DKVRING_WERROR=ON
+          -DKVRING_SANITIZE="${{ matrix.sanitize }}"
       - name: Build
         run: cmake --build build -j
       - name: Test

@@ -8,6 +8,7 @@
 #include <iostream>
 #include <map>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "crc32.h"

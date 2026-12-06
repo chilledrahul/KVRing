@@ -1,5 +1,6 @@
 #include <atomic>
 #include <csignal>
+#include <exception>
 #include <iostream>
 #include <stdexcept>
 #include <string>
