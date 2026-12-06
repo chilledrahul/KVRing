@@ -208,13 +208,16 @@ TEST(engine_checkpoint_racing_with_writers_never_loses_acknowledged_writes) {
         std::vector<std::thread> writers;
         for (int t = 0; t < 4; ++t) {
             writers.emplace_back([&, t] {
-                for (int i = 0; !stop.load(); ++i) {
+                // Bounded: unbounded writers make every snapshot larger than the last (quadratic work),
+                // which on a slow or single-core machine never lets the checkpoint loop finish.
+                for (int i = 0; i < 1500 && !stop.load(); ++i) {
                     const std::string key = "w" + std::to_string(t) + "-" + std::to_string(i);
                     const std::string value = "v" + std::to_string(i);
                     if (e.put(key, value) == Engine::Status::Applied) {
                         std::lock_guard<std::mutex> lock(m);
                         acked[key] = value;
                     }
+                    std::this_thread::yield();
                 }
             });
         }

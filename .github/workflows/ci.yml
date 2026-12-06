@@ -40,4 +40,5 @@ jobs:
       - name: Build
         run: cmake --build build -j
       - name: Test
+        timeout-minutes: 10
         run: ./build/tests/kvring_tests
